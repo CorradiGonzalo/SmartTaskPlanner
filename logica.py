@@ -1,73 +1,56 @@
-from datetime import datetime
 import database
+from datetime import datetime
 
-DIAS_SEMANA = {0: "Lun", 1: "Mar", 2: "Mie", 3: "Jue", 4: "Vie", 5: "Sab", 6: "Dom"}
+# Diccionario para traducir días de inglés (Python) a español (Tu App)
+DIAS_TRADUCCION = {
+    "Mon": "Lun", "Tue": "Mar", "Wed": "Mie", "Thu": "Jue",
+    "Fri": "Vie", "Sat": "Sab", "Sun": "Dom"
+}
 
 def obtener_tareas_para_hoy():
-    #analiza las tareas y filtra las que son para hoy
-    todas = database.leer_todas_las_tareas()
-    tareas_hoy = []
+    conn = database.get_db_connection()
+    # Obtenemos todas las tareas que NO están completadas hoy
+    # (Para simplificar, traemos todas las pendientes y filtramos en Python)
+    tareas_db = conn.execute("SELECT * FROM tareas WHERE completada = 0").fetchall()
+    conn.close()
 
-    ahora = datetime.now()
-    fecha_hoy = ahora.strftime("%Y-%m-%d")
-    dia_nombre_hoy = DIAS_SEMANA[ahora.weekday()]
+    hoy_fecha = datetime.now().strftime("%Y-%m-%d") # Ej: 2026-01-07
+    hoy_dia_ingles = datetime.now().strftime("%a")  # Ej: Mon
+    hoy_dia_espanol = DIAS_TRADUCCION.get(hoy_dia_ingles) # Ej: Lun
 
-    for tarea in todas:
-        (id_t, titulo, desc, tipo, f_obj, dias_rec, ult_comp, pospuesta) = tarea
-        #snooze
-        if pospuesta:
-            dt_pospuesta = datetime.strptime(pospuesta, "%Y-%m-%d %H:%M:%S")
+    tareas_para_mostrar = []
 
-            if dt_pospuesta > ahora:
-                continue #salta la tarea
-
-        if ult_comp == fecha_hoy:
-            continue #Hoy ya se hizo, no mostrar
-
-        if tipo == 'unica':
-            if f_obj == fecha_hoy:
-                mostrar = True
-        elif tipo =='recurrente':
-            #controlamos los dias permitidos
-            if dias_rec and dia_nombre_hoy in dias_rec:
-                mostrar = True
+    for tarea in tareas_db:
+        # TAREA ÚNICA: Coincide la fecha exacta
+        if tarea["tipo"] == "unica":
+            if tarea["fecha"] == hoy_fecha:
+                tareas_para_mostrar.append(dict(tarea))
         
-        if mostrar:
-            tareas_hoy.append({
-                "id": id_t,
-                "titulo": titulo,
-                "descripcion": desc,
-                "tipo": tipo
-            })
+        # TAREA RECURRENTE: Coincide el día de la semana
+        elif tarea["tipo"] == "recurrente":
+            if tarea["dias_recurrentes"] and hoy_dia_espanol in tarea["dias_recurrentes"]:
+                tareas_para_mostrar.append(dict(tarea))
 
-    return tareas_hoy
+    return tareas_para_mostrar
 
-def crear_tarea_unica(titulo, desc, fecha_str):
-    """YYYY-MM-DD"""
-    database.guardar_tarea(titulo, desc, 'unica', fecha=fecha_str)
+def crear_tarea_unica(titulo, desc, fecha):
+    conn = database.get_db_connection()
+    conn.execute("INSERT INTO tareas (titulo, descripcion, tipo, fecha) VALUES (?, ?, ?, ?)",
+                 (titulo, desc, "unica", fecha))
+    conn.commit()
+    conn.close()
 
-def crear_tarea_semanal(titulo, desc, lista_dias):
-    """Lun, Mar, etc"""
-    database.guardar_tarea(titulo, desc, 'recurrente', dias=lista_dias)
+def crear_tarea_semanal(titulo, desc, dias_str):
+    conn = database.get_db_connection()
+    conn.execute("INSERT INTO tareas (titulo, descripcion, tipo, dias_recurrentes) VALUES (?, ?, ?, ?)",
+                 (titulo, desc, "recurrente", dias_str))
+    conn.commit()
+    conn.close()
 
 def completar_tarea(id_tarea):
+    conn = database.get_db_connection()
     hoy = datetime.now().strftime("%Y-%m-%d")
-    database.marcar_completada(id_tarea, hoy)
-
-#PRUEBA DE LOGICA
-
-if __name__ == "__main__":
-    #DATOS DE PRUEBA
-    database.crear_tablas()
-
-    #NO RECURRENTE, POR FECHA
-    hoy_str = datetime.now().strftime("%Y-%m-%d")
-    crear_tarea_unica("Cumpleaños Facundo", "Comprar Regalo", hoy_str)
-
-    #RECURRENTE
-    crear_tarea_semanal("Llamar Clientes", "Ventas", "Lun, Mie, Vie, Mar")
-
-    print("---Tareas que deberian aparecer hoy---")
-    lista = obtener_tareas_para_hoy()
-    for t in lista:
-        print(f"[{t[tipo].upper()}] {t['titulo']} - {t['descripcion']}")
+    # Marcamos como completada
+    conn.execute("UPDATE tareas SET completada = 1, fecha_completada = ? WHERE id = ?", (hoy, id_tarea))
+    conn.commit()
+    conn.close()
